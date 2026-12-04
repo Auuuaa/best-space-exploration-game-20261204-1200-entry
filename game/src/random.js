@@ -1,22 +1,22 @@
-// A tiny seeded random generator (mulberry32): the same seed always builds the same
-// star system, so a screenshot staged with ?seed=N is reproducible.
+// A small seeded generator (mulberry32): one seed always builds the same star
+// system, so a scene staged with ?seed=N comes out the same every time.
 export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function random() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  let state = seed >>> 0;
+  return function nextRandom() {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** A random value in [min, max). */
-export function range(random, min, max) {
-  return min + random() * (max - min);
+/** One random value in [min, max). */
+export function range(random, low, high) {
+  return low + random() * (high - low);
 }
 
-/** Pick one entry from a list. */
-export function pick(random, list) {
-  return list[Math.floor(random() * list.length)];
+/** One random entry from a list. */
+export function pick(random, entries) {
+  return entries[Math.floor(random() * entries.length)];
 }

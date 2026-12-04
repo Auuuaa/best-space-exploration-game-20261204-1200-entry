@@ -1,6 +1,7 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed
-// 1/60 s steps, and the renderer paints what is there. The game moves between five
-// screens: title, play, paused, mission complete and expedition lost.
+// Boot and the one loop: input is read every frame, the world advances in
+// fixed 1/60 s steps, and the renderer paints what is there. The game moves
+// between five screens: title, play, paused, mission complete and expedition
+// lost.
 //
 // ?seed=N fixes the star system. ?shot=start|flight|scan|victory (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
@@ -14,12 +15,12 @@ import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, 
 import { stageShot } from './shots.js';
 
 /** The longest frame the loop catches up on; a longer stall is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+const LONGEST_FRAME = 0.25;
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const query = new URLSearchParams(window.location.search);
+const sceneName = query.get('shot');
+const seedText = Number.parseInt(query.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedText) ? seedText : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
@@ -27,7 +28,7 @@ const world = createWorld(mulberry32(seed));
 const renderer = createRenderer(canvas);
 const audio = createAudio();
 
-function readBest() {
+function loadBest() {
   try {
     return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
   } catch {
@@ -35,7 +36,7 @@ function readBest() {
   }
 }
 
-function saveBest(value) {
+function storeBest(value) {
   try {
     window.localStorage.setItem(BEST_KEY, String(value));
   } catch {
@@ -43,7 +44,7 @@ function saveBest(value) {
   }
 }
 
-function runShot(name) {
+function stageScene(name) {
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
@@ -55,12 +56,12 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
-function runGame() {
+function playGame() {
   const input = createInput(canvas);
   let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+  let best = loadBest();
+  let bank = 0;
+  let prev = performance.now();
 
   function announce(message) {
     status.textContent = message;
@@ -68,7 +69,7 @@ function runGame() {
 
   function startGame() {
     world.reset();
-    accumulator = 0;
+    bank = 0;
     screen = SCREEN_PLAY;
     announce('Playing. Chart all seven worlds, then return to Haven Station.');
   }
@@ -77,7 +78,7 @@ function runGame() {
     screen = won ? SCREEN_WIN : SCREEN_OVER;
     if (world.state.score > best) {
       best = world.state.score;
-      saveBest(best);
+      storeBest(best);
     }
     announce(won
       ? `Mission complete. Score ${world.state.score}. Best ${best}.`
@@ -98,9 +99,9 @@ function runGame() {
   }
 
   /** Handle a click; returns true when the click was consumed (a station button). */
-  function handleClick(click) {
-    if (click === null) return false;
-    const point = renderer.toLogical(click.x, click.y);
+  function handleClick(tap) {
+    if (tap === null) return false;
+    const spot = renderer.toLogical(tap.x, tap.y);
     if (screen === SCREEN_TITLE || screen === SCREEN_OVER || screen === SCREEN_WIN) {
       startGame();
       return false;
@@ -108,7 +109,7 @@ function runGame() {
     if (screen !== SCREEN_PLAY) return false;
     if (world.state.docked) {
       for (const button of renderer.stationButtons()) {
-        if (point.x >= button.x && point.x <= button.x + button.w && point.y >= button.y && point.y <= button.y + button.h) {
+        if (spot.x >= button.x && spot.x <= button.x + button.w && spot.y >= button.y && spot.y <= button.y + button.h) {
           const events = world.buyUpgrade(button.key === '1' ? 'engine' : button.key === '2' ? 'tank' : button.key === '3' ? 'scanner' : 'plating');
           soundFor(events);
           return true;
@@ -118,21 +119,21 @@ function runGame() {
     }
     // Click a world or anomaly to target it; click empty space for a waypoint.
     const state = world.state;
-    let bestBody = null;
-    let bestDist = 48;
-    const bodies = [...state.system.worlds, ...state.system.anomalies, state.system.station];
-    for (const body of bodies) {
+    let picked = null;
+    let closest = 48;
+    const targets = [...state.system.worlds, ...state.system.anomalies, state.system.station];
+    for (const body of targets) {
       const sx = (body.x - state.camera.x) + 640;
       const sy = (body.y - state.camera.y) + 360;
-      const d = Math.hypot(point.x - sx, point.y - sy);
-      if (d < bestDist) { bestDist = d; bestBody = body; }
+      const d = Math.hypot(spot.x - sx, spot.y - sy);
+      if (d < closest) { closest = d; picked = body; }
     }
-    if (bestBody !== null) {
-      state.target = bestBody;
+    if (picked !== null) {
+      state.target = picked;
       state.waypoint = null;
-      announce(`Target: ${bestBody.name}.`);
+      announce(`Target: ${picked.name}.`);
     } else {
-      state.waypoint = { x: state.camera.x + (point.x - 640), y: state.camera.y + (point.y - 360) };
+      state.waypoint = { x: state.camera.x + (spot.x - 640), y: state.camera.y + (spot.y - 360) };
       state.target = null;
     }
     return false;
@@ -141,12 +142,12 @@ function runGame() {
   function handleActions() {
     const actions = input.takeActions();
     const digits = input.takeDigits();
-    const click = input.takeClick();
+    const tap = input.takeClick();
     if (actions & (ACTION_CONFIRM | ACTION_SCAN | ACTION_PAUSE | ACTION_REFUEL | ACTION_REPAIR)) audio.unlock();
-    let clickConsumed = false;
-    if (click !== null) {
+    let tapUsed = false;
+    if (tap !== null) {
       audio.unlock();
-      clickConsumed = handleClick(click);
+      tapUsed = handleClick(tap);
     }
     if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER || screen === SCREEN_WIN)) {
       startGame();
@@ -171,7 +172,7 @@ function runGame() {
       }
       if (actions & ACTION_REPAIR) soundFor(world.repair());
       if (actions & ACTION_REFUEL) soundFor(world.refuel());
-      if ((actions & ACTION_CONFIRM) && !clickConsumed) {
+      if ((actions & ACTION_CONFIRM) && !tapUsed) {
         world.undock();
         audio.dock();
         announce('Undocked. The Reach is waiting.');
@@ -206,16 +207,16 @@ function runGame() {
 
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
+    bank += Math.min((now - prev) / 1000, LONGEST_FRAME);
+    prev = now;
     handleActions();
     if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
+      while (bank >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
         step();
-        accumulator -= STEP;
+        bank -= STEP;
       }
     } else {
-      accumulator = 0;
+      bank = 0;
     }
     renderer.draw(world.state, screen, best, world.shipApi, world.state.elapsed);
   }
@@ -232,5 +233,5 @@ function runGame() {
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+if (sceneName) stageScene(sceneName);
+else playGame();

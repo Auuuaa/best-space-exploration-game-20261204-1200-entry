@@ -1,6 +1,7 @@
-// Keyboard and mouse input: thrust and steering keys, the scan/dock key, pause and
-// confirm, plus click-to-target — a click on the starfield sets a waypoint, a click
-// on a world targets it, and clicks on the station panel press its buttons.
+// Keyboard and pointer input: the thrust and steering keys, the scan/dock key,
+// pause and confirm, plus click-to-target — a click on open space sets a
+// waypoint, a click on a world targets it, and clicks on the station panel
+// press its buttons.
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_SCAN = 4;
@@ -19,10 +20,10 @@ const KEY_ACTIONS = {
 };
 
 export function createInput(canvas) {
-  const held = new Set();
-  const pressed = new Set();
-  let click = null;
-  let mouse = { x: 0, y: 0 };
+  const down = new Set();
+  const fresh = new Set();
+  let tap = null;
+  let pointer = { x: 0, y: 0 };
 
   function codeOf(event) {
     return event.code;
@@ -30,59 +31,59 @@ export function createInput(canvas) {
 
   window.addEventListener('keydown', (event) => {
     if (event.repeat) return;
-    held.add(codeOf(event));
-    pressed.add(codeOf(event));
+    down.add(codeOf(event));
+    fresh.add(codeOf(event));
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(codeOf(event))) {
       event.preventDefault();
     }
   });
-  window.addEventListener('keyup', (event) => held.delete(codeOf(event)));
-  window.addEventListener('blur', () => held.clear());
+  window.addEventListener('keyup', (event) => down.delete(codeOf(event)));
+  window.addEventListener('blur', () => down.clear());
   canvas.addEventListener('pointerdown', (event) => {
     const rect = canvas.getBoundingClientRect();
-    mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    click = { x: mouse.x, y: mouse.y };
-    pressed.add('MouseClick');
+    pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    tap = { x: pointer.x, y: pointer.y };
+    fresh.add('MouseClick');
   });
   canvas.addEventListener('pointermove', (event) => {
     const rect = canvas.getBoundingClientRect();
-    mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
   });
 
-  function has(...codes) {
-    for (const code of codes) if (held.has(code)) return true;
+  function anyHeld(...codes) {
+    for (const code of codes) if (down.has(code)) return true;
     return false;
   }
 
   return {
-    /** -1, 0 or 1: which way the ship is turning this frame. */
+    /** -1, 0 or 1: which way the ship turns this frame. */
     turn() {
-      const left = has('ArrowLeft', 'KeyA') ? -1 : 0;
-      const right = has('ArrowRight', 'KeyD') ? 1 : 0;
+      const left = anyHeld('ArrowLeft', 'KeyA') ? -1 : 0;
+      const right = anyHeld('ArrowRight', 'KeyD') ? 1 : 0;
       return left + right;
     },
-    /** True while the thrust key is held. */
+    /** True while a thrust key is held. */
     thrusting() {
-      return has('ArrowUp', 'KeyW');
+      return anyHeld('ArrowUp', 'KeyW');
     },
-    /** True while the brake key is held. */
+    /** True while a brake key is held. */
     braking() {
-      return has('ArrowDown', 'KeyS');
+      return anyHeld('ArrowDown', 'KeyS');
     },
     /** True while the scan key is held. */
     scanning() {
-      return has('KeyE');
+      return anyHeld('KeyE');
     },
     /** One-shot actions pressed since the last call (confirm, pause, scan...). */
     takeActions() {
       let actions = 0;
-      for (const code of pressed) {
+      for (const code of fresh) {
         if (KEY_ACTIONS[code] !== undefined) actions |= KEY_ACTIONS[code];
       }
-      if (pressed.has('MouseClick')) actions |= ACTION_CONFIRM;
-      // Digit keys are left for takeDigits to consume.
-      for (const code of [...pressed]) {
-        if (!code.startsWith('Digit')) pressed.delete(code);
+      if (fresh.has('MouseClick')) actions |= ACTION_CONFIRM;
+      // Number keys stay behind for takeDigits to collect.
+      for (const code of [...fresh]) {
+        if (!code.startsWith('Digit')) fresh.delete(code);
       }
       return actions;
     },
@@ -90,21 +91,21 @@ export function createInput(canvas) {
     takeDigits() {
       const digits = [];
       for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) {
-        if (pressed.has(code)) {
+        if (fresh.has(code)) {
           digits.push(code.slice(-1));
-          pressed.delete(code);
+          fresh.delete(code);
         }
       }
       return digits;
     },
     /** The last click's screen position, if any, since the last call. */
     takeClick() {
-      const found = click;
-      click = null;
+      const found = tap;
+      tap = null;
       return found;
     },
     mouse() {
-      return mouse;
+      return pointer;
     },
   };
 }

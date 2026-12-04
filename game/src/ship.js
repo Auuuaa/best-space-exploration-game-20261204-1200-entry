@@ -1,6 +1,6 @@
-// The survey ship: thrust, turn, brake and drift, fuel burn, hull damage and the
-// upgrades bought at Haven Station. Movement only — the rules that spend fuel or
-// score points live in world.js.
+// The survey ship: thrust, steering, braking and drift, fuel burn, hull
+// damage and the upgrades bought at Haven Station. Movement only — the rules
+// that spend fuel or award points live in world.js.
 import { SHIP } from './config.js';
 
 export function createShip() {
@@ -19,7 +19,7 @@ export function createShip() {
     return ship.upgrades.plating ? SHIP.hullMk2 : SHIP.hull;
   }
 
-  function accel() {
+  function thrustPower() {
     return ship.upgrades.engine ? SHIP.accelMk2 : SHIP.accel;
   }
 
@@ -46,15 +46,15 @@ export function createShip() {
   }
 
   /**
-   * One fixed step. `turn` is -1, 0 or 1, `thrust` and `brake` are booleans.
-   * Returns true when the engines burned fuel this step.
+   * One fixed step. `turn` is -1, 0 or 1; `thrust` and `brake` are booleans.
+   * Returns true when the engines burned fuel on this step.
    */
   function step(dt, turn, thrust, brake) {
     ship.angle += turn * SHIP.turnRate * dt;
     ship.thrusting = false;
     if (thrust && ship.fuel > 0) {
-      ship.vx += Math.cos(ship.angle) * accel() * dt;
-      ship.vy += Math.sin(ship.angle) * accel() * dt;
+      ship.vx += Math.cos(ship.angle) * thrustPower() * dt;
+      ship.vy += Math.sin(ship.angle) * thrustPower() * dt;
       ship.fuel = Math.max(0, ship.fuel - SHIP.fuelBurn * dt);
       ship.thrusting = true;
       ship.flame = Math.min(1, ship.flame + dt * 6);
@@ -64,15 +64,15 @@ export function createShip() {
     if (brake) {
       const speed = Math.hypot(ship.vx, ship.vy);
       if (speed > 0) {
-        const cut = Math.min(speed, SHIP.brake * dt);
-        ship.vx -= (ship.vx / speed) * cut;
-        ship.vy -= (ship.vy / speed) * cut;
+        const bite = Math.min(speed, SHIP.brake * dt);
+        ship.vx -= (ship.vx / speed) * bite;
+        ship.vy -= (ship.vy / speed) * bite;
       }
     }
-    const speed = Math.hypot(ship.vx, ship.vy);
-    if (speed > SHIP.maxSpeed) {
-      ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
-      ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
+    const velocity = Math.hypot(ship.vx, ship.vy);
+    if (velocity > SHIP.maxSpeed) {
+      ship.vx = (ship.vx / velocity) * SHIP.maxSpeed;
+      ship.vy = (ship.vy / velocity) * SHIP.maxSpeed;
     }
     ship.x += ship.vx * dt;
     ship.y += ship.vy * dt;
@@ -84,7 +84,7 @@ export function createShip() {
     return Math.hypot(ship.vx, ship.vy);
   }
 
-  /** Damage the hull; returns true when the ship is destroyed. */
+  /** Hurt the hull; returns true when the ship is destroyed. */
   function damage(amount) {
     if (ship.invulnerable > 0) return false;
     ship.hull = Math.max(0, ship.hull - amount);

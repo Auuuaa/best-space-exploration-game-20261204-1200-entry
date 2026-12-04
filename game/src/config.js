@@ -1,10 +1,11 @@
-// STARWARD: Survey of the Kepler Reach — tuning, palette and the star system's definition.
-// Every number the rules use lives here, so balancing the game means editing this one file.
+// STARWARD: Survey of the Kepler Reach — tuning, palette and the star system.
+// Every number the rules use lives here, so balancing the game means editing
+// this one file and nothing else.
 export const STEP = 1 / 60;
 export const VIEW = { width: 1280, height: 720 };
 export const BEST_KEY = 'starward-best-score';
 
-// The ship: how hard it thrusts, turns and brakes, and what that thrust costs.
+// The survey ship: thrust, steering, braking, and what thrust costs in fuel.
 export const SHIP = {
   accel: 165,
   accelMk2: 235,
@@ -20,10 +21,10 @@ export const SHIP = {
   invulnerable: 1.4,
 };
 
-// Scanning a world or an anomaly: range and seconds of holding the scan key.
+// Charting a world or an anomaly: how close, and how long to hold the key.
 export const SCAN = { range: 280, rangeMk2: 400, seconds: 2.6, secondsMk2: 1.3 };
 
-// Mining a crystal node, and what a docked ship can buy at Haven Station.
+// Crystal mining, and what Haven Station sells to a docked ship.
 export const MINE = { range: 64, seconds: 1.0, ore: 6 };
 export const UPGRADES = [
   { key: '1', id: 'engine', name: 'Engine Mk II', cost: 25, line: '+40% thrust, higher top speed' },
@@ -39,7 +40,7 @@ export const SCOOP_RANGE = 190;
 export const SCOOP_RATE = 16;
 export const SALVAGE_ORE = 3;
 
-// The mission: chart every world, then bring the survey home to Haven Station.
+// The expedition: chart every world, then bring the survey home to the station.
 export const MISSION = {
   worlds: 7,
   timeBonusSeconds: 1200,
@@ -75,42 +76,50 @@ export const PALETTE = {
 
 export const FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
 
-// The seven worlds of the Kepler Reach. Orbit radius, size, colours, survey data
-// and the line the expedition log records when the world is charted.
+// The seven worlds of the Kepler Reach. Each entry gives the orbit, the size,
+// the colours, the survey data it yields, and the line the expedition log
+// records once the world is charted.
 export const WORLDS = [
   {
-    id: 'veyra', name: 'Veyra', kind: 'Ember World', orbit: 520, size: 34,
-    angle: 0.6, color: '#e8632c', dark: '#7a2c12', glow: '#ff9a5c',
+    id: 'veyra', name: 'Veyra', kind: 'Ember World',
+    orbit: 520, angle: 0.6, size: 34,
+    color: '#e8632c', dark: '#7a2c12', glow: '#ff9a5c',
     data: 12, blurb: 'Ember world — rivers of cooling lava, iron-rich crust.',
   },
   {
-    id: 'thalassa', name: 'Thalassa', kind: 'Ocean World', orbit: 850, size: 42,
-    angle: 2.4, color: '#2f8fd0', dark: '#123f63', glow: '#7cc4ff',
+    id: 'thalassa', name: 'Thalassa', kind: 'Ocean World',
+    orbit: 850, angle: 2.4, size: 42,
+    color: '#2f8fd0', dark: '#123f63', glow: '#7cc4ff',
     data: 16, blurb: 'Ocean world — one sea, no land, and ruins under the waves.',
   },
   {
-    id: 'kestrel', name: 'Kestrel', kind: 'Desert World', orbit: 1150, size: 38,
-    angle: 4.4, color: '#d9a05b', dark: '#7a5426', glow: '#f2cd8f',
+    id: 'kestrel', name: 'Kestrel', kind: 'Desert World',
+    orbit: 1150, angle: 4.4, size: 38,
+    color: '#d9a05b', dark: '#7a5426', glow: '#f2cd8f',
     data: 12, blurb: 'Desert world — dune seas hide old survey beacons.',
   },
   {
-    id: 'mirell', name: 'Mirell', kind: 'Gas Giant', orbit: 1500, size: 64,
-    angle: 1.2, color: '#c98a4b', dark: '#6e4423', glow: '#f0b070',
+    id: 'mirell', name: 'Mirell', kind: 'Gas Giant',
+    orbit: 1500, angle: 1.2, size: 64,
+    color: '#c98a4b', dark: '#6e4423', glow: '#f0b070',
     data: 14, blurb: 'Gas giant — scoop hydrogen from its upper clouds.',
   },
   {
-    id: 'sable', name: 'Sable', kind: 'Ice World', orbit: 1850, size: 36,
-    angle: 3.5, color: '#a8d8e8', dark: '#4a7a8c', glow: '#d8f2ff',
+    id: 'sable', name: 'Sable', kind: 'Ice World',
+    orbit: 1850, angle: 3.5, size: 36,
+    color: '#a8d8e8', dark: '#4a7a8c', glow: '#d8f2ff',
     data: 14, blurb: 'Ice world — crystal fields glint beneath the frost.',
   },
   {
-    id: 'orinth', name: 'Orinth', kind: 'Jungle World', orbit: 2150, size: 46,
-    angle: 5.5, color: '#4fae5f', dark: '#1e5c2e', glow: '#9be8a8',
+    id: 'orinth', name: 'Orinth', kind: 'Jungle World',
+    orbit: 2150, angle: 5.5, size: 46,
+    color: '#4fae5f', dark: '#1e5c2e', glow: '#9be8a8',
     data: 18, blurb: 'Jungle world — life signs everywhere, canopy unbroken.',
   },
   {
-    id: 'nyx', name: 'Nyx', kind: 'Veiled World', orbit: 2600, size: 40,
-    angle: 0.2, color: '#8a6fd0', dark: '#3a2a6e', glow: '#c4a8ff',
+    id: 'nyx', name: 'Nyx', kind: 'Veiled World',
+    orbit: 2600, angle: 0.2, size: 40,
+    color: '#8a6fd0', dark: '#3a2a6e', glow: '#c4a8ff',
     data: 20, blurb: 'Veiled world — something answers the scanner here.',
   },
 ];
