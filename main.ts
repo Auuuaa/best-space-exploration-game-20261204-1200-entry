@@ -5,7 +5,7 @@
 // and asks the vendored make.fun helper to write dossier.json, the summary
 // the judges read.
 //
-// Try it locally with `node serve.ts`, then open http://localhost:8080.
+// Try it locally with `node serve.ts`, then open the local page in your browser.
 // When MAKEFUN_OUTPUT_DIR is set it replaces /output (the grader's folder):
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
