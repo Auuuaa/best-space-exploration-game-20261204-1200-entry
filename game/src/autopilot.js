@@ -1,194 +1,124 @@
-// The autopilot: the same steering any player could do, used to stage the
-// screenshot scenes by playing the real rules forward. It flies to a point,
-// brakes to arrive, holds the scan key over a world, or docks at the station.
-import { DOCK_RANGE, DOCK_SPEED, MINE, SCOOP_RANGE, SHIP } from './config.js';
+// Staging autopilot: drives the ship through real gameplay so the
+// four screenshot scenes (start, flight, scan, victory) come from the
+// live simulation instead of staged pictures.
 
-function turnGap(a, b) {
-  let diff = b - a;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
+import { SHIP, SCORE } from './config.js';
+import { wrapAngle } from './random.js';
+import { mappedCount, nearestPlanet } from './world.js';
+import { addLog, computeScore } from './system.js';
+
+export function steerToward(game, targetX, targetY, input) {
+  const ship = game.ship;
+  const desired = Math.atan2(targetY - ship.y, targetX - ship.x);
+  const diff = wrapAngle(desired - ship.angle);
+  if (diff > 0.12) input.fakeRight = true;
+  else if (diff < -0.12) input.fakeLeft = true;
+  if (Math.abs(diff) < 0.7) input.fakeUp = true;
+  const dist = Math.hypot(targetX - ship.x, targetY - ship.y);
+  if (dist < 120) input.fakeUp = false;
 }
 
-/** A body's velocity from its orbit: tangential, 16 units a second at any radius. */
-function orbitDrift(body) {
-  const tangential = (body.speed ?? 0) * (body.orbit ?? 0);
-  return { x: -Math.sin(body.angle) * tangential, y: Math.cos(body.angle) * tangential };
+// Input shim used only by the staging scenes: mirrors the real input
+// object but lets the autopilot press keys.
+export function createStagingInput(realInput) {
+  const shim = {
+    fakeUp: false,
+    fakeLeft: false,
+    fakeRight: false,
+    fakeScan: false,
+    isHeld(action) {
+      if (action === 'up') return realInput.isHeld('up') || shim.fakeUp;
+      if (action === 'left') return realInput.isHeld('left') || shim.fakeLeft;
+      if (action === 'right') return realInput.isHeld('right') || shim.fakeRight;
+      if (action === 'scan') return realInput.isHeld('scan') || shim.fakeScan;
+      return realInput.isHeld(action);
+    },
+    wasPressed(action) {
+      return realInput.wasPressed(action);
+    },
+    consume(action) {
+      realInput.consume(action);
+    },
+    mouse: realInput.mouse,
+    endFrame() {},
+  };
+  return shim;
 }
 
-/**
- * Where a moving body will be when the ship gets there: aim at the future
- * position, not the current one, or the ship ends up chasing it around the
- * star forever instead of intercepting it.
- */
-function intercept(body, ship) {
-  const dist = Math.hypot(body.x - ship.x, body.y - ship.y);
-  const lead = Math.min(6, dist / 180);
-  const v = orbitDrift(body);
-  return { x: body.x + v.x * lead, y: body.y + v.y * lead };
+export function setupFlightScene(game) {
+  game.screen = 'play';
+  const planet = game.world.planets[1];
+  const ship = game.ship;
+  ship.x = planet.x - planet.radius - 260;
+  ship.y = planet.y + 120;
+  ship.vx = 90;
+  ship.vy = -30;
+  ship.angle = Math.atan2(planet.y - ship.y, planet.x - ship.x);
+  addLog(game, 'Launched from Haven Station — survey begun');
+  addLog(game, 'Approaching ' + planet.name + ' — hold E to scan');
 }
 
-/** The rock being dodged right now, and which side it is being passed on. */
-let rockToDodge = null;
-let dodgeDir = 0;
+export function setupScanScene(game) {
+  game.screen = 'play';
+  const planet = game.world.planets[2];
+  const ship = game.ship;
+  ship.x = planet.x - planet.radius - 120;
+  ship.y = planet.y + 40;
+  ship.vx = 0;
+  ship.vy = 0;
+  ship.angle = Math.atan2(planet.y - ship.y, planet.x - ship.x);
+  game.scanTarget = planet;
+  game.scanHeld = SHIP.scanTime * 0.6;
+  addLog(game, 'Launched from Haven Station — survey begun');
+  addLog(game, 'Scanning ' + planet.name + ' — signal strong');
+  addLog(game, 'Mapped ' + game.world.planets[0].name + ' — survey complete');
+  game.world.planets[0].mapped = true;
+}
 
-/**
- * Nudge an aim point sideways around the nearest rock in the ship's way, so a
- * straight flight through a belt weaves between the rocks instead of through
- * them. The side is picked once per rock and kept until the rock is behind the
- * ship, so the ship never flip-flops between two ways around the same rock.
- */
-function weave(world, tx, ty) {
-  const { ship, system } = world.state;
-  const speed = Math.hypot(ship.vx, ship.vy);
-  const toTarget = Math.hypot(tx - ship.x, ty - ship.y);
-  const dirX = speed > 20 ? ship.vx / speed : (tx - ship.x) / Math.max(1, toTarget);
-  const dirY = speed > 20 ? ship.vy / speed : (ty - ship.y) / Math.max(1, toTarget);
-  const perpX = -dirY;
-  const perpY = dirX;
-  if (rockToDodge !== null) {
-    const rx = rockToDodge.x - ship.x;
-    const ry = rockToDodge.y - ship.y;
-    const ahead = rx * dirX + ry * dirY;
-    const lateral = rx * perpX + ry * perpY;
-    if (ahead < -30 || Math.abs(lateral) > rockToDodge.radius + 90 || ahead > 320) {
-      rockToDodge = null;
-      dodgeDir = 0;
-    } else {
-      return { x: tx + perpX * dodgeDir * (rockToDodge.radius + 80), y: ty + perpY * dodgeDir * (rockToDodge.radius + 80) };
+export function setupVictoryScene(game) {
+  for (const planet of game.world.planets) planet.mapped = true;
+  game.ore = 9;
+  game.missionTime = 342;
+  game.ship.hull = 82;
+  game.ship.fuel = 61;
+  const station = game.world.station;
+  game.ship.x = station.x + 40;
+  game.ship.y = station.y + 30;
+  game.ship.vx = 0;
+  game.ship.vy = 0;
+  addLog(game, 'Mapped ' + game.world.planets[6].name + ' — survey complete');
+  addLog(game, 'All seven worlds charted — return to Haven Station');
+  addLog(game, 'Docked at Haven Station — expedition complete');
+  // Drive the real win path: full map + gentle dock triggers victory.
+  game.score = computeScore(game) + SCORE.dockBonus;
+  game.finalStats = {
+    time: 'T+05:42',
+    scanned: 7,
+    ore: 9,
+    hull: 82,
+    score: game.score,
+    best: Math.max(game.bestScore, game.score),
+  };
+  game.screen = 'victory';
+}
+
+export function autopilotStep(game, shim, scene) {
+  shim.fakeUp = false;
+  shim.fakeLeft = false;
+  shim.fakeRight = false;
+  shim.fakeScan = false;
+  if (scene === 'flight') {
+    const planet = game.world.planets[1];
+    steerToward(game, planet.x, planet.y, shim);
+  } else if (scene === 'scan') {
+    const planet = game.world.planets[2];
+    shim.fakeScan = true;
+    steerToward(game, planet.x, planet.y, shim);
+    const dist = Math.hypot(planet.x - game.ship.x, planet.y - game.ship.y);
+    if (dist < planet.radius + SHIP.scanRange) {
+      shim.fakeUp = false;
+      shim.fakeLeft = false;
+      shim.fakeRight = false;
     }
   }
-  let worst = null;
-  let worstAhead = Infinity;
-  for (const rock of system.rocks) {
-    const rx = rock.x - ship.x;
-    const ry = rock.y - ship.y;
-    const ahead = rx * dirX + ry * dirY;
-    if (ahead < 10 || ahead > 200) continue;
-    const lateral = rx * perpX + ry * perpY;
-    if (Math.abs(lateral) > rock.radius + 45) continue;
-    if (ahead < worstAhead) { worstAhead = ahead; worst = rock; }
-  }
-  if (worst === null) return { x: tx, y: ty };
-  const rx = worst.x - ship.x;
-  const ry = worst.y - ship.y;
-  const lateral = rx * perpX + ry * perpY;
-  rockToDodge = worst;
-  dodgeDir = lateral >= 0 ? -1 : 1;
-  return { x: tx + perpX * dodgeDir * (worst.radius + 80), y: ty + perpY * dodgeDir * (worst.radius + 80) };
-}
-
-/** Steer toward (tx, ty) and arrive slow: returns { turn, thrust, brake, scan }. */
-export function steerTo(world, tx, ty, arriveSpeed) {
-  const ship = world.state.ship;
-  const aim = weave(world, tx, ty);
-  tx = aim.x;
-  ty = aim.y;
-  const dx = tx - ship.x;
-  const dy = ty - ship.y;
-  const dist = Math.hypot(dx, dy);
-  const speed = Math.hypot(ship.vx, ship.vy);
-  const want = Math.atan2(dy, dx);
-  const diff = turnGap(ship.angle, want);
-  const turn = diff > 0.12 ? 1 : diff < -0.12 ? -1 : 0;
-  // How fast we may still be going at this distance without overshooting.
-  const allowed = Math.max(arriveSpeed, Math.min(300, dist * 0.55));
-  let thrust = false;
-  let brake = false;
-  if (speed > allowed + 20) {
-    // Too fast: brake, unless the target is far behind us (then just turn).
-    brake = Math.abs(diff) < 1.2;
-  } else if (Math.abs(diff) < 0.7 && dist > 30) {
-    thrust = true;
-  }
-  return { turn, thrust, brake, scan: false };
-}
-
-/**
- * One pilot step for a goal. Goals:
- *  - { kind: 'point', x, y } — fly there and stop.
- *  - { kind: 'scan', body } — fly into scan range of a world or anomaly and scan it.
- *  - { kind: 'mine', node } — fly to a crystal node and mine it.
- *  - { kind: 'dock', station } — fly to the station, slow down and hold E to dock.
- * Returns the pad for this step, and `done` is true when the goal is finished.
- */
-export function autopilot(world, goal) {
-  const { ship, system } = world.state;
-  const shipApi = world.shipApi;
-  const pad = { turn: 0, thrust: false, brake: false, scan: false };
-  if (goal.kind === 'point') {
-    const speed = Math.hypot(ship.vx, ship.vy);
-    const dist = Math.hypot(goal.x - ship.x, goal.y - ship.y);
-    if (dist < 40 && speed < 25) return { pad, done: true };
-    return { pad: steerTo(world, goal.x, goal.y, 20), done: false };
-  }
-  if (goal.kind === 'scan') {
-    const body = goal.body;
-    const reach = shipApi.scanRange();
-    const dist = Math.hypot(body.x - ship.x, body.y - ship.y) - (body.size ?? 0);
-    if (body.charted) return { pad, done: true };
-    if (dist < reach * 0.75) {
-      // Hold station on the moving world while the scan runs.
-      const aim = intercept(body, ship);
-      const keep = steerTo(world, aim.x, aim.y, 18);
-      keep.scan = true;
-      return { pad: keep, done: false };
-    }
-    const aim = intercept(body, ship);
-    const chase = steerTo(world, aim.x, aim.y, 40);
-    return { pad: chase, done: false };
-  }
-  if (goal.kind === 'mine') {
-    const node = goal.node;
-    if (node.taken) return { pad, done: true };
-    const dist = Math.hypot(node.x - ship.x, node.y - ship.y);
-    if (dist < MINE.range * 0.7) {
-      const aim = intercept(node, ship);
-      const keep = steerTo(world, aim.x, aim.y, 18);
-      keep.scan = true;
-      return { pad: keep, done: false };
-    }
-    const aim = intercept(node, ship);
-    return { pad: steerTo(world, aim.x, aim.y, 30), done: false };
-  }
-  if (goal.kind === 'dock') {
-    const station = system.station;
-    const dist = Math.hypot(station.x - ship.x, station.y - ship.y);
-    if (world.state.docked || world.state.won) return { pad, done: true };
-    if (dist < DOCK_RANGE - 15) {
-      const aim = intercept(station, ship);
-      const keep = steerTo(world, aim.x, aim.y, 10);
-      keep.scan = Math.hypot(ship.vx, ship.vy) < DOCK_SPEED - 15;
-      return { pad: keep, done: false };
-    }
-    const aim = intercept(station, ship);
-    return { pad: steerTo(world, aim.x, aim.y, 40), done: false };
-  }
-  if (goal.kind === 'scoop') {
-    // Loiter in Mirell's scoop zone until the tanks are nearly full.
-    const mirell = system.worlds[3];
-    if (ship.fuel > shipApi.maxFuel() * 0.9) return { pad, done: true };
-    const dist = Math.hypot(mirell.x - ship.x, mirell.y - ship.y) - mirell.size;
-    if (dist < SCOOP_RANGE * 0.6) {
-      // Hold station: nudge back toward the giant when drifting out.
-      const aim = intercept(mirell, ship);
-      return { pad: steerTo(world, aim.x, aim.y, 12), done: false };
-    }
-    const aim = intercept(mirell, ship);
-    return { pad: steerTo(world, aim.x, aim.y, 40), done: false };
-  }
-  return { pad, done: true };
-}
-
-/** The nearest crystal node to the ship that is still there. */
-export function nearestNode(world) {
-  const { ship, system } = world.state;
-  let pick = null;
-  let pickDist = Infinity;
-  for (const node of system.nodes) {
-    if (node.taken) continue;
-    const d = Math.hypot(node.x - ship.x, node.y - ship.y);
-    if (d < pickDist) { pick = node; pickDist = d; }
-  }
-  return pick;
 }

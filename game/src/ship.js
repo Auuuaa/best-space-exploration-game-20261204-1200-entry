@@ -1,104 +1,100 @@
-// The survey ship: thrust, steering, braking and drift, fuel burn, hull
-// damage and the upgrades bought at Haven Station. Movement only — the rules
-// that spend fuel or award points live in world.js.
+// The survey ship: position, velocity, heading, fuel and hull, plus
+// thrust, turning, drag and collision damage against asteroids.
+
 import { SHIP } from './config.js';
+import { clamp, distance } from './random.js';
 
 export function createShip() {
-  const ship = {
-    x: 0, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2,
-    fuel: SHIP.fuelCapacity, hull: SHIP.hull,
-    upgrades: { engine: false, tank: false, scanner: false, plating: false },
-    invulnerable: 0, thrusting: false, flame: 0,
+  return {
+    x: 120,
+    y: 60,
+    vx: 0,
+    vy: 0,
+    angle: -Math.PI / 2,
+    fuel: SHIP.fuelMax,
+    hull: SHIP.hullMax,
+    thrusting: false,
+    trail: [],
+    invulnerable: 0,
   };
+}
 
-  function maxFuel() {
-    return ship.upgrades.tank ? SHIP.fuelCapacityMk2 : SHIP.fuelCapacity;
+export function updateShip(ship, input, dt) {
+  ship.thrusting = false;
+  if (input.isHeld('left')) ship.angle -= SHIP.turnSpeed * dt;
+  if (input.isHeld('right')) ship.angle += SHIP.turnSpeed * dt;
+
+  if (input.isHeld('up') && ship.fuel > 0) {
+    ship.vx += Math.cos(ship.angle) * SHIP.thrust * dt;
+    ship.vy += Math.sin(ship.angle) * SHIP.thrust * dt;
+    ship.fuel = Math.max(0, ship.fuel - SHIP.fuelBurn * dt);
+    ship.thrusting = true;
+  }
+  if (input.isHeld('down')) {
+    ship.vx *= 1 - 2.2 * dt;
+    ship.vy *= 1 - 2.2 * dt;
   }
 
-  function maxHull() {
-    return ship.upgrades.plating ? SHIP.hullMk2 : SHIP.hull;
+  const drag = 1 - SHIP.drag * dt;
+  ship.vx *= drag;
+  ship.vy *= drag;
+
+  const speed = Math.hypot(ship.vx, ship.vy);
+  if (speed > SHIP.maxSpeed) {
+    ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
+    ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
   }
 
-  function thrustPower() {
-    return ship.upgrades.engine ? SHIP.accelMk2 : SHIP.accel;
+  ship.x += ship.vx * dt;
+  ship.y += ship.vy * dt;
+
+  const R = 5200;
+  const dist = Math.hypot(ship.x, ship.y);
+  if (dist > R) {
+    ship.x = (ship.x / dist) * R;
+    ship.y = (ship.y / dist) * R;
+    ship.vx *= -0.4;
+    ship.vy *= -0.4;
   }
 
-  function scanRange() {
-    return ship.upgrades.scanner ? 400 : 280;
-  }
+  ship.trail.push({ x: ship.x, y: ship.y });
+  if (ship.trail.length > 42) ship.trail.shift();
+  if (ship.invulnerable > 0) ship.invulnerable -= dt;
+}
 
-  function scanSeconds() {
-    return ship.upgrades.scanner ? 1.3 : 2.6;
-  }
-
-  function reset(x, y) {
-    ship.x = x;
-    ship.y = y;
-    ship.vx = 0;
-    ship.vy = 0;
-    ship.angle = -Math.PI / 2;
-    ship.fuel = SHIP.fuelCapacity;
-    ship.hull = SHIP.hull;
-    ship.upgrades = { engine: false, tank: false, scanner: false, plating: false };
-    ship.invulnerable = 0;
-    ship.thrusting = false;
-    ship.flame = 0;
-  }
-
-  /**
-   * One fixed step. `turn` is -1, 0 or 1; `thrust` and `brake` are booleans.
-   * Returns true when the engines burned fuel on this step.
-   */
-  function step(dt, turn, thrust, brake) {
-    ship.angle += turn * SHIP.turnRate * dt;
-    ship.thrusting = false;
-    if (thrust && ship.fuel > 0) {
-      ship.vx += Math.cos(ship.angle) * thrustPower() * dt;
-      ship.vy += Math.sin(ship.angle) * thrustPower() * dt;
-      ship.fuel = Math.max(0, ship.fuel - SHIP.fuelBurn * dt);
-      ship.thrusting = true;
-      ship.flame = Math.min(1, ship.flame + dt * 6);
-    } else {
-      ship.flame = Math.max(0, ship.flame - dt * 5);
+export function collideAsteroids(ship, asteroids, onHit) {
+  if (ship.invulnerable > 0) return;
+  for (const rock of asteroids) {
+    const d = distance(ship.x, ship.y, rock.x, rock.y);
+    if (d < rock.radius + SHIP.radius - 2) {
+      const impact = Math.hypot(ship.vx, ship.vy);
+      const damage = clamp(6 + impact * 0.045, 6, 26);
+      ship.hull = Math.max(0, ship.hull - damage);
+      ship.invulnerable = 1.1;
+      const push = Math.max(120, impact * 0.7);
+      const away = Math.atan2(ship.y - rock.y, ship.x - rock.x);
+      ship.vx = Math.cos(away) * push;
+      ship.vy = Math.sin(away) * push;
+      if (onHit) onHit(rock, damage);
+      return;
     }
-    if (brake) {
-      const speed = Math.hypot(ship.vx, ship.vy);
-      if (speed > 0) {
-        const bite = Math.min(speed, SHIP.brake * dt);
-        ship.vx -= (ship.vx / speed) * bite;
-        ship.vy -= (ship.vy / speed) * bite;
-      }
+  }
+}
+
+export function collidePlanets(ship, planets, onHit) {
+  if (ship.invulnerable > 0) return;
+  for (const planet of planets) {
+    const d = distance(ship.x, ship.y, planet.x, planet.y);
+    if (d < planet.radius + SHIP.radius - 2) {
+      const impact = Math.hypot(ship.vx, ship.vy);
+      const damage = clamp(5 + impact * 0.03, 5, 18);
+      ship.hull = Math.max(0, ship.hull - damage);
+      ship.invulnerable = 1.1;
+      const away = Math.atan2(ship.y - planet.y, ship.x - planet.x);
+      ship.vx = Math.cos(away) * Math.max(140, impact * 0.6);
+      ship.vy = Math.sin(away) * Math.max(140, impact * 0.6);
+      if (onHit) onHit(planet, damage);
+      return;
     }
-    const velocity = Math.hypot(ship.vx, ship.vy);
-    if (velocity > SHIP.maxSpeed) {
-      ship.vx = (ship.vx / velocity) * SHIP.maxSpeed;
-      ship.vy = (ship.vy / velocity) * SHIP.maxSpeed;
-    }
-    ship.x += ship.vx * dt;
-    ship.y += ship.vy * dt;
-    if (ship.invulnerable > 0) ship.invulnerable = Math.max(0, ship.invulnerable - dt);
-    return ship.thrusting;
   }
-
-  function speed() {
-    return Math.hypot(ship.vx, ship.vy);
-  }
-
-  /** Hurt the hull; returns true when the ship is destroyed. */
-  function damage(amount) {
-    if (ship.invulnerable > 0) return false;
-    ship.hull = Math.max(0, ship.hull - amount);
-    ship.invulnerable = SHIP.invulnerable;
-    return ship.hull <= 0;
-  }
-
-  function refuel(amount) {
-    ship.fuel = Math.min(maxFuel(), ship.fuel + amount);
-  }
-
-  function repair(amount) {
-    ship.hull = Math.min(maxHull(), ship.hull + amount);
-  }
-
-  return { ship, reset, step, speed, damage, refuel, repair, maxFuel, maxHull, scanRange, scanSeconds };
 }

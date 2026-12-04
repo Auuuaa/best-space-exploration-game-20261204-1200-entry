@@ -1,84 +1,69 @@
-// Synthesised sound: every effect is a short WebAudio oscillator phrase, so
-// the game needs no audio files at all. The context is created on the first
-// user gesture; before that (or during a screenshot run) every call is a
-// silent no-op.
+// Synthesised WebAudio bleeps: scan chirps, ore pickups, alarms and
+// a soft docking chime. No audio files are loaded; everything is
+// generated with oscillators so the game stays fully offline.
+
 export function createAudio() {
   let ctx = null;
+  let muted = false;
 
   function ensure() {
-    if (ctx !== null) return ctx;
-    try {
-      const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
-      if (!AudioContextClass) return null;
-      ctx = new AudioContextClass();
-    } catch {
-      ctx = null;
+    if (!ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      ctx = new AudioCtx();
     }
+    if (ctx.state === 'suspended') ctx.resume();
     return ctx;
   }
 
-  function blip(freq, dur, type, volume, slideTo) {
-    const audioCtx = ensure();
-    if (audioCtx === null) return;
-    try {
-      if (audioCtx.state === 'suspended') void audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-      if (slideTo !== undefined) osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + dur);
-      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
-      osc.connect(gain).connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + dur);
-    } catch {
-      // Sound is garnish: a failure here must never stop the game.
-    }
+  function tone(freqStart, freqEnd, seconds, type, gainValue) {
+    if (muted) return;
+    const ac = ensure();
+    if (!ac) return;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    const now = ac.currentTime;
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + seconds);
+    gain.gain.setValueAtTime(gainValue || 0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + seconds + 0.02);
   }
 
   return {
-    /** Call on any key or click so the context is allowed to start. */
     unlock() {
       ensure();
     },
+    toggleMute() {
+      muted = !muted;
+      return muted;
+    },
+    isMuted() {
+      return muted;
+    },
     scanTick() {
-      blip(1180, 0.07, 'sine', 0.05);
+      tone(880, 1320, 0.09, 'sine', 0.05);
     },
     scanDone() {
-      blip(660, 0.12, 'sine', 0.09);
-      setTimeout(() => blip(990, 0.18, 'sine', 0.09), 110);
-      setTimeout(() => blip(1320, 0.24, 'sine', 0.07), 230);
-    },
-    mine() {
-      blip(520, 0.08, 'triangle', 0.08, 780);
+      tone(660, 660, 0.12, 'sine', 0.09);
+      setTimeout(() => tone(990, 990, 0.16, 'sine', 0.09), 110);
     },
     pickup() {
-      blip(880, 0.06, 'sine', 0.06, 1170);
+      tone(520, 1040, 0.14, 'triangle', 0.08);
     },
-    hit() {
-      blip(140, 0.22, 'sawtooth', 0.12, 60);
+    alarm() {
+      tone(220, 180, 0.22, 'square', 0.05);
     },
     dock() {
-      blip(330, 0.1, 'triangle', 0.08);
-      setTimeout(() => blip(495, 0.14, 'triangle', 0.08), 100);
+      tone(523, 523, 0.14, 'sine', 0.08);
+      setTimeout(() => tone(784, 784, 0.2, 'sine', 0.08), 130);
     },
-    buy() {
-      blip(740, 0.09, 'square', 0.05);
-      setTimeout(() => blip(1108, 0.12, 'square', 0.05), 90);
-    },
-    denied() {
-      blip(220, 0.12, 'square', 0.06, 160);
-    },
-    win() {
-      [523, 659, 784, 1046].forEach((freq, index) => {
-        setTimeout(() => blip(freq, 0.3, 'sine', 0.09), index * 140);
-      });
-    },
-    lose() {
-      [392, 311, 233, 175].forEach((freq, index) => {
-        setTimeout(() => blip(freq, 0.35, 'triangle', 0.08), index * 170);
-      });
+    thrust() {
+      tone(90, 70, 0.08, 'sawtooth', 0.015);
     },
   };
 }

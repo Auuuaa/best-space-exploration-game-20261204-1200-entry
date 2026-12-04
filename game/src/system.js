@@ -1,127 +1,224 @@
-// The star system itself: where the worlds, the station, the anomalies, the
-// asteroid belts and the salvage sit, and how they move. Pure data built from
-// the seeded generator — no drawing and no browser in here.
-import { ANOMALIES, BELTS, NODE_COUNT, SALVAGE_COUNT, STAR_COUNT, STATION, WORLDS } from './config.js';
-import { range } from './random.js';
+// Game state machine: title, play, paused, victory and lost screens,
+// plus scanning, mining, docking, the discovery log and the score.
+// The renderer reads this state; the loop in main.js drives it.
 
-/** How fast an orbit turns: slower the further out, so the system turns gently. */
-function orbitRate(radius) {
-  return 16 / radius;
-}
+import { GAME, SHIP, SCORE } from './config.js';
+import { buildWorld, mappedCount, nearestPlanet } from './world.js';
+import { createShip, updateShip, collideAsteroids, collidePlanets } from './ship.js';
+import { createEffects, addScanRing, addBeam, addSparks, updateEffects } from './shots.js';
+import { formatClock } from './random.js';
 
-function pointOnOrbit(orbit, angle) {
-  return { x: Math.cos(angle) * orbit, y: Math.sin(angle) * orbit };
-}
+const BEST_KEY = 'starward-best-score';
 
-function buildRock(random, belt) {
-  const theta = random() * Math.PI * 2;
-  const path = belt.orbit + range(random, -belt.width / 2, belt.width / 2);
-  const corners = 7 + Math.floor(random() * 4);
-  const outline = [];
-  for (let index = 0; index < corners; index += 1) {
-    outline.push(range(random, 0.55, 1.1));
-  }
-  const girth = range(random, 7, 22);
-  const tilt = random() * Math.PI * 2;
-  const twirl = range(random, -0.4, 0.4);
-  const tone = range(random, 0.35, 0.6);
-  const spot = pointOnOrbit(path, theta);
+export function createGame(seed) {
+  const world = buildWorld(seed);
   return {
-    x: spot.x, y: spot.y, radius: girth, angle: tilt,
-    spin: twirl, speed: orbitRate(path), orbit: path, points: outline,
-    shade: tone,
+    seed,
+    world,
+    ship: createShip(),
+    effects: createEffects(),
+    screen: 'title',
+    missionTime: 0,
+    ore: 0,
+    score: 0,
+    log: [],
+    scanTarget: null,
+    scanHeld: 0,
+    message: '',
+    messageTimer: 0,
+    bestScore: Number(window.localStorage.getItem(BEST_KEY) || 0),
+    stats: { scanned: 0, mined: 0, hits: 0 },
+    finalStats: null,
   };
 }
 
-export function createSystem(random) {
-  const worlds = WORLDS.map((def) => ({
-    ...def,
-    angle: def.angle,
-    speed: orbitRate(def.orbit),
-    charted: false,
-    // Surface marks, fixed per world, so a planet always looks like itself.
-    marks: Array.from({ length: 9 }, () => ({
-      a: random() * Math.PI * 2,
-      r: range(random, 0.15, 0.8),
-      size: range(random, 0.08, 0.22),
-    })),
-  }));
-  const station = {
-    ...STATION,
-    angle: STATION.angle,
-    speed: orbitRate(STATION.orbit),
-    x: 0, y: 0,
+export function addLog(game, text) {
+  game.log.unshift({ time: formatClock(game.missionTime), text });
+  if (game.log.length > 8) game.log.length = 8;
+}
+
+export function flashMessage(game, text) {
+  game.message = text;
+  game.messageTimer = 3;
+}
+
+export function computeScore(game) {
+  const mapped = mappedCount(game.world);
+  const timeBonus = Math.max(0, SCORE.timeBonusMax - Math.floor(game.missionTime) * 2);
+  const hullBonus = Math.floor(game.ship.hull) * SCORE.hullBonusPerPoint;
+  return mapped * SCORE.perPlanet + game.ore * SCORE.perOre + timeBonus + hullBonus;
+}
+
+function finishVictory(game) {
+  game.score = computeScore(game) + SCORE.dockBonus;
+  if (game.score > game.bestScore) {
+    game.bestScore = game.score;
+    window.localStorage.setItem(BEST_KEY, String(game.bestScore));
+  }
+  game.finalStats = {
+    time: formatClock(game.missionTime),
+    scanned: mappedCount(game.world),
+    ore: game.ore,
+    hull: Math.floor(game.ship.hull),
+    score: game.score,
+    best: game.bestScore,
   };
-  const anomalies = ANOMALIES.map((def) => ({
-    ...def,
-    angle: def.angle,
-    speed: orbitRate(def.orbit) * 0.7,
-    charted: false,
-    pulse: random() * Math.PI * 2,
-  }));
-  const rocks = [];
-  for (const belt of BELTS) {
-    for (let index = 0; index < belt.rocks; index += 1) rocks.push(buildRock(random, belt));
-  }
-  const nodes = [];
-  for (let index = 0; index < NODE_COUNT; index += 1) {
-    const belt = BELTS[index % BELTS.length];
-    const theta = random() * Math.PI * 2;
-    const path = belt.orbit + range(random, -belt.width / 2, belt.width / 2);
-    const spot = pointOnOrbit(path, theta);
-    nodes.push({ x: spot.x, y: spot.y, orbit: path, angle: theta, speed: orbitRate(path), taken: false, spin: random() * Math.PI * 2 });
-  }
-  const salvage = [];
-  for (let index = 0; index < SALVAGE_COUNT; index += 1) {
-    const theta = random() * Math.PI * 2;
-    const path = range(random, 650, 2500);
-    const spot = pointOnOrbit(path, theta);
-    salvage.push({ x: spot.x, y: spot.y, taken: false, bob: random() * Math.PI * 2 });
-  }
-  const stars = [];
-  for (let index = 0; index < STAR_COUNT; index += 1) {
-    stars.push({
-      x: random(), y: random(), size: range(random, 0.6, 2.2),
-      twinkle: random() * Math.PI * 2, depth: random() < 0.5 ? 0.35 : 0.7,
-    });
-  }
-  const nebulae = [
-    { x: 0.18, y: 0.22, r: 0.42, color: 'nebulaA' },
-    { x: 0.82, y: 0.68, r: 0.5, color: 'nebulaB' },
-    { x: 0.7, y: 0.12, r: 0.36, color: 'nebulaC' },
-    { x: 0.12, y: 0.85, r: 0.38, color: 'nebulaC' },
-  ];
+  game.screen = 'victory';
+}
 
-  function place(body) {
-    const spot = pointOnOrbit(body.orbit, body.angle);
-    body.x = spot.x;
-    body.y = spot.y;
+function finishLost(game, reason) {
+  game.score = computeScore(game);
+  game.finalStats = {
+    time: formatClock(game.missionTime),
+    scanned: mappedCount(game.world),
+    ore: game.ore,
+    hull: Math.floor(game.ship.hull),
+    score: game.score,
+    best: game.bestScore,
+    reason,
+  };
+  game.screen = 'lost';
+}
+
+function tryScan(game, input, dt, audio) {
+  const ship = game.ship;
+  const { planet, gap } = nearestPlanet(game.world, ship.x, ship.y);
+  if (!planet || planet.mapped || gap > SHIP.scanRange) {
+    game.scanTarget = null;
+    game.scanHeld = 0;
+    return;
+  }
+  game.scanTarget = planet;
+  if (input.isHeld('scan')) {
+    game.scanHeld += dt;
+    addScanRing(game.effects, planet.x, planet.y, '#7ee0ff');
+    if (Math.random() < dt * 6) audio.scanTick();
+    if (game.scanHeld >= SHIP.scanTime) {
+      planet.mapped = true;
+      planet.scanProgress = 1;
+      game.stats.scanned += 1;
+      game.score = computeScore(game);
+      addLog(game, 'Mapped ' + planet.name + ' — survey complete');
+      flashMessage(game, planet.name + ' mapped! ' + mappedCount(game.world) + ' of 7 worlds charted');
+      audio.scanDone();
+      addSparks(game.effects, planet.x, planet.y, 18, '#7ee0ff');
+      game.scanTarget = null;
+      game.scanHeld = 0;
+    }
+  } else {
+    game.scanHeld = Math.max(0, game.scanHeld - dt * 2);
+  }
+}
+
+function tryMine(game, input, audio) {
+  const ship = game.ship;
+  if (!input.wasPressed('mine')) return;
+  let best = null;
+  let bestDist = Infinity;
+  for (const ore of game.world.ores) {
+    if (ore.mined) continue;
+    const d = Math.hypot(ore.x - ship.x, ore.y - ship.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = ore;
+    }
+  }
+  if (best && bestDist < SHIP.mineRange) {
+    best.mined = true;
+    game.ore += best.amount;
+    game.stats.mined += 1;
+    game.score = computeScore(game);
+    addBeam(game.effects, ship.x, ship.y, best.x, best.y);
+    addSparks(game.effects, best.x, best.y, 12, '#ffd166');
+    addLog(game, 'Mined ' + best.amount + ' ore near ' + nearestPlanet(game.world, best.x, best.y).planet.name);
+    flashMessage(game, '+' + best.amount + ' ore recovered');
+    audio.pickup();
+  }
+}
+
+function tryDock(game, audio) {
+  const ship = game.ship;
+  const station = game.world.station;
+  const d = Math.hypot(ship.x - station.x, ship.y - station.y);
+  const speed = Math.hypot(ship.vx, ship.vy);
+  if (d < SHIP.dockRange && speed < 90) {
+    if (ship.fuel < SHIP.fuelMax - 1) {
+      ship.fuel = SHIP.fuelMax;
+      addLog(game, 'Docked at Haven Station — tanks refilled');
+      flashMessage(game, 'Docked — fuel refilled');
+      audio.dock();
+    } else if (mappedCount(game.world) >= GAME.planetsToMap) {
+      finishVictory(game);
+      audio.dock();
+    }
+  }
+}
+
+export function updateGame(game, input, audio, dt) {
+  if (game.screen === 'title') {
+    if (input.wasPressed('start') || input.mouse.clicked) {
+      game.screen = 'play';
+      audio.unlock();
+      addLog(game, 'Launched from Haven Station — survey begun');
+    }
+    return;
   }
 
-  /** Move every orbit forward by dt seconds. */
-  function step(dt) {
-    for (const world of worlds) {
-      world.angle += world.speed * dt;
-      place(world);
-    }
-    station.angle += station.speed * dt;
-    place(station);
-    for (const anomaly of anomalies) {
-      anomaly.angle += anomaly.speed * dt;
-      place(anomaly);
-      anomaly.pulse += dt;
-    }
-    for (const rock of rocks) {
-      rock.angle += rock.spin * dt;
-    }
-    for (const node of nodes) {
-      node.angle += node.speed * dt;
-      place(node);
-      node.spin += dt;
-    }
-    for (const item of salvage) item.bob += dt;
+  if (game.screen === 'paused') {
+    if (input.wasPressed('pause') || input.wasPressed('start')) game.screen = 'play';
+    return;
   }
 
-  step(0);
-  return { worlds, station, anomalies, rocks, nodes, salvage, stars, nebulae, step };
+  if (game.screen === 'victory' || game.screen === 'lost') {
+    if (input.wasPressed('start')) {
+      const fresh = createGame(game.seed);
+      Object.assign(game, fresh);
+      game.screen = 'title';
+    }
+    return;
+  }
+
+  // screen === 'play'
+  if (input.wasPressed('pause')) {
+    game.screen = 'paused';
+    return;
+  }
+
+  game.missionTime += dt;
+  if (game.messageTimer > 0) game.messageTimer -= dt;
+
+  updateShip(game.ship, input, dt);
+  collideAsteroids(game.ship, game.world.asteroids, (rock, dmg) => {
+    game.stats.hits += 1;
+    addSparks(game.effects, game.ship.x, game.ship.y, 14, '#ff9d6b');
+    addLog(game, 'Hull impact — asteroid strike, -' + Math.round(dmg) + ' hull');
+    flashMessage(game, 'Hull breach! -' + Math.round(dmg) + ' hull');
+    audio.alarm();
+  });
+  collidePlanets(game.ship, game.world.planets, (planet, dmg) => {
+    game.stats.hits += 1;
+    addSparks(game.effects, game.ship.x, game.ship.y, 14, '#ff9d6b');
+    addLog(game, 'Grazed ' + planet.name + ' — -' + Math.round(dmg) + ' hull');
+    audio.alarm();
+  });
+
+  for (const rock of game.world.asteroids) {
+    rock.x += rock.vx * dt;
+    rock.y += rock.vy * dt;
+    rock.rot += rock.spin * dt;
+  }
+
+  tryScan(game, input, dt, audio);
+  tryMine(game, input, audio);
+  tryDock(game, audio);
+
+  if (game.ship.thrusting && Math.random() < dt * 8) audio.thrust();
+  updateEffects(game.effects, dt);
+
+  if (game.ship.hull <= 0) {
+    finishLost(game, 'Hull destroyed in the Kepler Reach');
+  } else if (game.ship.fuel <= 0 && Math.hypot(game.ship.vx, game.ship.vy) < 8) {
+    const nearStation = Math.hypot(game.ship.x - game.world.station.x, game.ship.y - game.world.station.y);
+    if (nearStation > SHIP.dockRange) finishLost(game, 'Fuel exhausted, adrift among the stars');
+  }
 }
